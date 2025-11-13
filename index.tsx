@@ -22,7 +22,9 @@ let viewOrtho: HTMLElement;
 
 // --- Interaction ---
 const draggableObjects: THREE.Mesh[] = [];
+const orthoDraggableObjects: THREE.Mesh[] = [];
 let dragControls: DragControls;
+let orthoDragControls: DragControls;
 
 // --- Data Management ---
 interface ProjectedPoint {
@@ -84,6 +86,7 @@ function init() {
     orthoLabelRenderer.setSize(viewOrtho.clientWidth, viewOrtho.clientHeight);
     orthoLabelRenderer.domElement.style.position = 'absolute';
     orthoLabelRenderer.domElement.style.top = '0px';
+    orthoLabelRenderer.domElement.style.pointerEvents = 'none';
     viewOrtho.appendChild(orthoLabelRenderer.domElement);
 
     orthoScene = new THREE.Scene();
@@ -102,6 +105,7 @@ function init() {
     document.getElementById('reset-all-btn')!.addEventListener('click', resetAllPoints);
 
     setupDragControls();
+    setupOrthoDragControls();
     
     window.addEventListener('resize', onWindowResize);
 }
@@ -180,6 +184,46 @@ function setupDragControls() {
     });
 }
 
+function setupOrthoDragControls() {
+    if (orthoDragControls) orthoDragControls.dispose();
+    orthoDragControls = new DragControls([...orthoDraggableObjects], orthoCamera, orthoRenderer.domElement);
+
+    orthoDragControls.addEventListener('dragstart', (event) => {
+        controls.enabled = false;
+        (event.object.material as THREE.MeshBasicMaterial).color.set(0xffa500); // Highlight orange
+    });
+
+    orthoDragControls.addEventListener('drag', (event) => {
+        const point2D = event.object;
+        const pointData = projectedPoints.find(p => p.frontView.point === point2D || p.topView.point === point2D);
+
+        if (pointData) {
+            const pos3d = pointData.point3D.position;
+            // Prevent dragging a projection across the XY line
+            if (pointData.frontView.point === point2D && point2D.position.y < 0) {
+                 point2D.position.y = 0;
+            } else if (pointData.topView.point === point2D && point2D.position.y > 0) {
+                 point2D.position.y = 0;
+            }
+
+            if (pointData.frontView.point === point2D) {
+                // Dragging front view point (p') -> affects x, y
+                pos3d.x = point2D.position.x;
+                pos3d.y = point2D.position.y;
+            } else { // Dragging top view point (p) -> affects x, z
+                pos3d.x = point2D.position.x;
+                pos3d.z = -point2D.position.y; // y in ortho is -z in 3D
+            }
+            updateProjections(pointData);
+        }
+    });
+
+    orthoDragControls.addEventListener('dragend', (event) => {
+        controls.enabled = true;
+        (event.object.material as THREE.MeshBasicMaterial).color.set(0xffffff); // Back to white
+    });
+}
+
 function placePointFromInput() {
     const x = parseFloat((document.getElementById('x-coord') as HTMLInputElement).value);
     const y = parseFloat((document.getElementById('y-coord') as HTMLInputElement).value);
@@ -226,6 +270,7 @@ function addPointAndProjections(position: THREE.Vector3) {
     const topViewLabel = new CSS2DObject(tvLabelDiv);
 
     orthoScene.add(frontViewPoint, frontViewLabel, topViewPoint, topViewLabel);
+    orthoDraggableObjects.push(frontViewPoint, topViewPoint);
     
     // 3. Create projector line
     const lineMaterial = new THREE.LineDashedMaterial({ color: 0x888888, dashSize: 0.1, gapSize: 0.05 }); // Lighter gray for dark mode
@@ -301,12 +346,14 @@ function resetAllPoints() {
 
     // Clear draggable objects array
     draggableObjects.length = 0;
+    orthoDraggableObjects.length = 0;
     
     // Reset naming index
     pointNameIndex = 0;
 
     // Re-setup drag controls with empty array to deactivate it
     setupDragControls();
+    setupOrthoDragControls();
 }
 
 function onWindowResize() {
